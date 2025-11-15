@@ -1,6 +1,5 @@
 import numpy as np
 
-import numpy as np
 
 def normalize_landmarks_3d(landmarks: dict) -> dict:
     """

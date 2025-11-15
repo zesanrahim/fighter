@@ -1,22 +1,33 @@
 import cv2
 import os
 
-path = r"C:\Users\adamg\Desktop\COMP-3106\196\frame_splitting\videos\Right_uppercut.MOV"
+path = r"/Users/zesanrahim/dev/196/Left_Jab.mp4"
+output_folder = r"/Users/zesanrahim/dev/196/output"
+self_video_folder = r"/Users/zesanrahim/dev/196/self_videos"
 
-vid = cv2.VideoCapture(path)
+# Loop through each video
+for filename in os.listdir(self_video_folder):
+    if filename.endswith(".mp4") or filename.endswith(".mov"):
 
-output_foler = r"C:\Users\adamg\Desktop\COMP-3106\196\data\1_entity\Right_uppercut"
+        video_path = os.path.join(self_video_folder, filename)
+        vid = cv2.VideoCapture(video_path)
+        action = os.path.splitext(filename)[0]
+        
+        action_folder = os.path.join(output_folder, action)
+        os.makedirs(action_folder, exist_ok=True)
 
-count, success = 0, True
-while success:
-    success, image = vid.read() # Read frame
-    if success: 
+        count, success = 0, True
 
-        file_path = os.path.join(output_foler, f"frame{count}.jpg")
-        cv2.imwrite(file_path, image) # Save frame
-        count += 1
-
-vid.release()
+        while success:
+            success, image = vid.read()
+            if not success:
+                break
 
 
-### Videos, might need to split
+            if count % 2 == 0:
+                file_path = os.path.join(action_folder, f"frame{count}.jpg")
+                cv2.imwrite(file_path, image)
+
+            count += 1
+
+        vid.release()
