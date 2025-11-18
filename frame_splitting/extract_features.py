@@ -1,8 +1,9 @@
 import pandas as pd
 import numpy as np
+import os
 from typing import Optional
 
-INPUT_CSV = "/Users/zesanrahim/dev/196/final_landmarks.csv"
+INPUT_CSV = os.path.join("csvs", "final_landmarks.csv")
 OUTPUT_CSV = "final_training.csv"
 WINDOW_SIZE = 15
 EPS = 1e-8
