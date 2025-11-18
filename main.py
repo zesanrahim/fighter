@@ -13,20 +13,21 @@ from mediapipe.tasks.python import BaseOptions
 from mediapipe.tasks.python.vision import PoseLandmarkerOptions
 
 # Add parent directory to path to import models
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from models import POSE_HEAVY_PATH
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from models import POSE_HEAVY_PATH, RF_MODEL
 
 # =========================
 # CONFIG
 # =========================
-RF_MODEL_PATH = "/Users/zesanrahim/dev/196/rf_mma.pkl"   # <-- path to your saved RF model
-POSE_TASK_PATH = POSE_qqHEAVY_PATH
-WINDOW_SIZE = 15               # must match what you used during training
-CAMERA_INDEX = 0               # default webcam
+RF_MODEL_PATH = RF_MODEL  
+POSE_TASK_PATH = POSE_HEAVY_PATH
+WINDOW_SIZE = 15               
+CAMERA_INDEX = 0               
 
 EPS = 1e-8
 
 # MediaPipe pose landmark indices (full body, 33 landmarks)
+# This just maps mediapipe landmark names to their indices for easy access
 JOINT_IDX = {
     "nose": 0,
     "left_shoulder": 11,
@@ -46,8 +47,7 @@ JOINT_IDX = {
 }
 
 _last_ts = None
-
-
+# this function generates monotonic timestamps for MediaPipe VIDEO mode
 def timestamp_ms():
     """Monotonic timestamp for MediaPipe VIDEO mode."""
     global _last_ts
@@ -65,7 +65,7 @@ def timestamp_ms():
 def angle(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
     """
     Angle at b formed by a-b-c for each frame.
-    a, b, c: T×3 arrays.
+    a, b, c: T*3 arrays.
     Returns T array of angles in degrees.
     """
     ba = a - b
@@ -77,7 +77,7 @@ def angle(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
 
 
 def speeds(arr: np.ndarray) -> np.ndarray:
-    """Per-frame speed magnitudes for arr (T×3). Returns length T-1 array."""
+    """Per-frame speed magnitudes for arr (T*3). Returns length T-1 array."""
     v = arr[1:] - arr[:-1]
     return np.linalg.norm(v, axis=1)
 
@@ -92,9 +92,8 @@ def displacement(arr: np.ndarray) -> float:
     return float(np.linalg.norm(arr[-1] - arr[0]))
 
 
-# =========================
+
 # FEATURE EXTRACTION (MATCHES TRAINING STYLE)
-# =========================
 def build_features_from_window(window_lms, feature_cols):
     """
     window_lms: list of WINDOW_SIZE frames; each frame is a list of 33 mediapipe landmarks.
@@ -133,7 +132,8 @@ def build_features_from_window(window_lms, feature_cols):
     mid_shoulder = (joints["left_shoulder"] + joints["right_shoulder"]) / 2.0
     nose = joints["nose"]
 
-    # --- 3. Canonical left/right: flip so right_shoulder.x >= left_shoulder.x at center frame ---
+
+    #make right side always the striker side
     c = WINDOW_SIZE // 2
     if joints["right_shoulder"][c, 0] < joints["left_shoulder"][c, 0]:
         # flip X
@@ -164,9 +164,11 @@ def build_features_from_window(window_lms, feature_cols):
     K_R = joints["right_knee"]
     A_R = joints["right_ankle"]
     F_R = joints["right_foot_index"]
+    H_L = joints["left_hip"]
+    S_L = joints["left_shoulder"]
 
-    mid_hip = (joints["left_hip"] + joints["right_hip"]) / 2.0
-    mid_shoulder = (joints["left_shoulder"] + joints["right_shoulder"]) / 2.0
+    mid_hip = (H_L + H_R) / 2.0
+    mid_shoulder = (S_L + S_R) / 2.0
     nose = joints["nose"]
 
     # --- 4. Static features at center frame ---
@@ -236,7 +238,42 @@ def build_features_from_window(window_lms, feature_cols):
     foot_r_displacement = float(displacement(F_R))
     foot_r_straightness = foot_r_displacement / (foot_r_path_len + EPS)
 
-    # --- 10. Collect features in a dict ---
+    # --- 10. DIRECTIONAL FEATURES (crucial for punch type distinction) ---
+    # Wrist trajectory direction (start to end)
+    wrist_r_delta = W_R[-1] - W_R[0]
+    wrist_r_delta_x = float(wrist_r_delta[0])  # forward/back (positive = forward)
+    wrist_r_delta_y = float(wrist_r_delta[1])  # up/down (negative = up in image coords)
+    wrist_r_delta_z = float(wrist_r_delta[2])  # depth
+    
+    # Wrist velocity components (directional speeds)
+    wrist_vel = W_R[1:] - W_R[:-1]
+    wrist_r_vel_x_mean = float(wrist_vel[:, 0].mean())
+    wrist_r_vel_y_mean = float(wrist_vel[:, 1].mean())
+    wrist_r_vel_y_max = float(wrist_vel[:, 1].min())  # min is max upward (negative Y)
+    wrist_r_vel_x_max = float(wrist_vel[:, 0].max())  # max forward velocity
+    
+    # Height features (Y-axis position relative to body parts)
+    wrist_r_y_center = float(W_R[c, 1])
+    elbow_r_y_center = float(E_R[c, 1])
+    shoulder_r_y_center = float(S_R[c, 1])
+    
+    # Wrist relative to shoulder/elbow at center (uppercut: wrist near/above shoulder)
+    wrist_above_shoulder = float(wrist_r_y_center - shoulder_r_y_center)  # negative = above
+    wrist_above_elbow = float(wrist_r_y_center - elbow_r_y_center)
+    
+    # Vertical vs horizontal motion ratio
+    wrist_r_vertical_bias = abs(wrist_r_delta_y) / (abs(wrist_r_delta_x) + EPS)
+    
+    # Forward extension at center (jab/cross extend forward more than uppercut)
+    wrist_r_x_center = float(W_R[c, 0])
+    shoulder_r_x_center = float(S_R[c, 0])
+    wrist_forward_extension = float(wrist_r_x_center - shoulder_r_x_center)
+    
+    # Elbow height trajectory (uppercuts: elbow rises, jabs: elbow stays level)
+    elbow_r_delta_y = float(E_R[-1, 1] - E_R[0, 1])
+    elbow_r_range_y = float(E_R[:, 1].max() - E_R[:, 1].min())
+
+    # --- 11. Collect features in a dict ---
     feats = {
         "wrist_r_head_dist": wrist_r_head_dist,
         "wrist_r_midshoulder_dist": wrist_r_midshoulder_dist,
@@ -274,6 +311,25 @@ def build_features_from_window(window_lms, feature_cols):
         "wrist_r_path_len": wrist_r_path_len,
         "wrist_r_displacement": wrist_r_displacement,
         "wrist_r_straightness": wrist_r_straightness,
+        # New directional features
+        "wrist_r_delta_x": wrist_r_delta_x,
+        "wrist_r_delta_y": wrist_r_delta_y,
+        "wrist_r_delta_z": wrist_r_delta_z,
+        "wrist_r_vel_x_mean": wrist_r_vel_x_mean,
+        "wrist_r_vel_y_mean": wrist_r_vel_y_mean,
+        "wrist_r_vel_y_max": wrist_r_vel_y_max,
+        "wrist_r_vel_x_max": wrist_r_vel_x_max,
+        "wrist_r_y_center": wrist_r_y_center,
+        "elbow_r_y_center": elbow_r_y_center,
+        "shoulder_r_y_center": shoulder_r_y_center,
+        "wrist_above_shoulder": wrist_above_shoulder,
+        "wrist_above_elbow": wrist_above_elbow,
+        "wrist_r_vertical_bias": wrist_r_vertical_bias,
+        "wrist_r_x_center": wrist_r_x_center,
+        "shoulder_r_x_center": shoulder_r_x_center,
+        "wrist_forward_extension": wrist_forward_extension,
+        "elbow_r_delta_y": elbow_r_delta_y,
+        "elbow_r_range_y": elbow_r_range_y,
     }
 
     # Align with the feature_cols from training
