@@ -85,6 +85,27 @@ def build_features_for_window(window: pd.DataFrame) -> Optional[dict]:
     for k in joints:
         joints[k] = joints[k] - mid_hip
 
+    # ALignment step
+    # Rotate the pose so the line connecting the hips is parallel to the X-axis.
+    # This makes the features invariant to the user's rotation relative to the camera.
+    
+    # Vector from left hip to right hip
+    hip_diff = joints["right_hip"] - joints["left_hip"] # Shape: (T, 3)
+    
+    # Calculate angle in X-Z plane to rotate hip_diff to align with X-axis
+    # We want to rotate by -theta, where theta is the angle of hip_diff
+    theta = np.arctan2(hip_diff[:, 2], hip_diff[:, 0])
+    c_rot = np.cos(-theta)
+    s_rot = np.sin(-theta)
+    
+    # Apply rotation to all joints around Y-axis
+    for k in joints:
+        x = joints[k][:, 0].copy()
+        z = joints[k][:, 2].copy()
+        joints[k][:, 0] = x * c_rot - z * s_rot
+        joints[k][:, 2] = x * s_rot + z * c_rot
+    # -------------------------------
+
     torso_vec = mid_shoulder - mid_hip
     torso_len = np.linalg.norm(torso_vec, axis=1, keepdims=True)
     torso_len[torso_len < EPS] = 1.0
