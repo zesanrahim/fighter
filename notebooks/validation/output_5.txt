@@ -1,0 +1,92 @@
+
+Model Training & Validation Report (Run 5)
+------------------------------------------------
+Method: 5-Fold Stratified Cross-Validation
+Random Forest Model: n_estimators=500, class_weight='balanced'
+Feature Count: 61
+
+------------------------------------------------
+Cross-Validation Summary:
+Mean Accuracy: 0.9930
+Standard Deviation: 0.0007
+Best Model (saved to disk) from: Fold 2 (Accuracy: 0.9940)
+
+------------------------------------------------
+Detailed Classification Reports (All Folds):
+--- FOLD 1 ---
+              precision    recall  f1-score   support
+
+       cross       0.96      1.00      0.98       391
+         jab       1.00      1.00      1.00       393
+        kick       1.00      1.00      1.00       506
+        knee       1.00      0.98      0.99       443
+     neutral       1.00      0.98      0.99       243
+    uppercut       1.00      0.99      1.00       358
+
+    accuracy                           0.99      2334
+   macro avg       0.99      0.99      0.99      2334
+weighted avg       0.99      0.99      0.99      2334
+
+
+--- FOLD 2 ---
+              precision    recall  f1-score   support
+
+       cross       0.99      1.00      1.00       390
+         jab       1.00      1.00      1.00       393
+        kick       0.99      0.99      0.99       505
+        knee       0.99      0.98      0.99       444
+     neutral       1.00      1.00      1.00       243
+    uppercut       1.00      0.99      1.00       358
+
+    accuracy                           0.99      2333
+   macro avg       0.99      0.99      0.99      2333
+weighted avg       0.99      0.99      0.99      2333
+
+
+--- FOLD 3 ---
+              precision    recall  f1-score   support
+
+       cross       0.98      1.00      0.99       390
+         jab       0.99      1.00      1.00       392
+        kick       1.00      0.98      0.99       506
+        knee       0.99      1.00      0.99       444
+     neutral       1.00      0.99      0.99       243
+    uppercut       1.00      0.99      1.00       358
+
+    accuracy                           0.99      2333
+   macro avg       0.99      0.99      0.99      2333
+weighted avg       0.99      0.99      0.99      2333
+
+
+--- FOLD 4 ---
+              precision    recall  f1-score   support
+
+       cross       0.98      0.99      0.98       391
+         jab       1.00      1.00      1.00       392
+        kick       1.00      0.99      0.99       506
+        knee       0.99      0.99      0.99       443
+     neutral       1.00      1.00      1.00       242
+    uppercut       0.99      0.99      0.99       359
+
+    accuracy                           0.99      2333
+   macro avg       0.99      0.99      0.99      2333
+weighted avg       0.99      0.99      0.99      2333
+
+
+--- FOLD 5 ---
+              precision    recall  f1-score   support
+
+       cross       0.98      1.00      0.99       391
+         jab       0.99      1.00      1.00       392
+        kick       1.00      0.99      0.99       506
+        knee       0.99      0.98      0.99       443
+     neutral       1.00      1.00      1.00       243
+    uppercut       0.99      0.99      0.99       358
+
+    accuracy                           0.99      2333
+   macro avg       0.99      0.99      0.99      2333
+weighted avg       0.99      0.99      0.99      2333
+
+
+------------------------------------------------
+Model File Path: /Users/zesanrahim/dev/196/models/rf_mma.pkl
