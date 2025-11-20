@@ -3,8 +3,8 @@ import numpy as np
 import os
 from typing import Optional
 
-INPUT_CSV = os.path.join("csvs", "final_landmarks.csv")
-OUTPUT_CSV = "final_training.csv"
+INPUT_CSV = "/Users/zesanrahim/dev/196/csvs/final_landmarks_4.csv"
+OUTPUT_CSV = "final_training_4.csv"
 WINDOW_SIZE = 15
 EPS = 1e-8
 
