@@ -1,0 +1,27 @@
+
+Model Training & Validation Report (Run 4)
+------------------------------------------------
+Random Forest Model: n_estimators=500, class_weight='balanced'
+Feature Count: 61
+
+------------------------------------------------
+Classification Report:
+              precision    recall  f1-score   support
+
+       cross       0.97      1.00      0.98       391
+         jab       1.00      1.00      1.00       392
+        kick       1.00      0.98      0.99       506
+        knee       1.00      0.99      1.00       444
+     neutral       1.00      1.00      1.00       243
+    uppercut       1.00      0.99      1.00       358
+
+    accuracy                           0.99      2334
+   macro avg       0.99      0.99      0.99      2334
+weighted avg       0.99      0.99      0.99      2334
+
+
+------------------------------------------------
+Accuracy: 99.36%
+
+------------------------------------------------
+Model File Path: /Users/zesanrahim/dev/196/models/rf_mma.pkl

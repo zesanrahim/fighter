@@ -2,9 +2,10 @@ import pandas as pd
 import numpy as np
 import os
 from typing import Optional
+from scipy.stats import skew  # <<<< NEW: Required for calculating motion snap
 
 INPUT_CSV = "/Users/zesanrahim/dev/196/csvs/final_landmarks_4.csv"
-OUTPUT_CSV = "final_training_4.csv"
+OUTPUT_CSV = "final_training_5.csv"  # Renamed output file
 WINDOW_SIZE = 15
 EPS = 1e-8
 
@@ -79,32 +80,25 @@ def build_features_for_window(window: pd.DataFrame) -> Optional[dict]:
             return None
         joints[name] = arr
 
+    # --- 2. Center at mid-hip, scale by torso length, apply rotation ---
+    
     mid_hip = (joints["left_hip"] + joints["right_hip"]) / 2.0
     mid_shoulder = (joints["left_shoulder"] + joints["right_shoulder"]) / 2.0
 
     for k in joints:
         joints[k] = joints[k] - mid_hip
 
-    # ALignment step
-    # Rotate the pose so the line connecting the hips is parallel to the X-axis.
-    # This makes the features invariant to the user's rotation relative to the camera.
-    
-    # Vector from left hip to right hip
-    hip_diff = joints["right_hip"] - joints["left_hip"] # Shape: (T, 3)
-    
-    # Calculate angle in X-Z plane to rotate hip_diff to align with X-axis
-    # We want to rotate by -theta, where theta is the angle of hip_diff
+    # Rotation Alignment (as before)
+    hip_diff = joints["right_hip"] - joints["left_hip"]
     theta = np.arctan2(hip_diff[:, 2], hip_diff[:, 0])
     c_rot = np.cos(-theta)
     s_rot = np.sin(-theta)
     
-    # Apply rotation to all joints around Y-axis
     for k in joints:
         x = joints[k][:, 0].copy()
         z = joints[k][:, 2].copy()
         joints[k][:, 0] = x * c_rot - z * s_rot
         joints[k][:, 2] = x * s_rot + z * c_rot
-    # -------------------------------
 
     torso_vec = mid_shoulder - mid_hip
     torso_len = np.linalg.norm(torso_vec, axis=1, keepdims=True)
@@ -116,6 +110,7 @@ def build_features_for_window(window: pd.DataFrame) -> Optional[dict]:
     mid_shoulder = (joints["left_shoulder"] + joints["right_shoulder"]) / 2.0
     nose = joints["nose"]
 
+    # --- 3. Striker-Side Normalization (as before) ---
     if side == "left":
         for k in joints:
             joints[k][:, 0] *= -1.0
@@ -133,6 +128,7 @@ def build_features_for_window(window: pd.DataFrame) -> Optional[dict]:
             joints[a] = joints[b]
             joints[b] = tmp
 
+    # --- 4. Define Aliases (R=Striker, L=Rear/Lead) ---
     W_R = joints["right_wrist"]
     W_L = joints["left_wrist"]
     E_R = joints["right_elbow"]
@@ -141,12 +137,18 @@ def build_features_for_window(window: pd.DataFrame) -> Optional[dict]:
     K_R = joints["right_knee"]
     A_R = joints["right_ankle"]
     F_R = joints["right_foot_index"]
-    mid_hip = (joints["left_hip"] + joints["right_hip"]) / 2.0
-    mid_shoulder = (joints["left_shoulder"] + joints["right_shoulder"]) / 2.0
+    
+    S_L = joints["left_shoulder"]  # Left Shoulder for Torso Twist
+    H_L = joints["left_hip"]      # Left Hip for Torso Twist
+    F_L = joints["left_foot_index"] # Left Foot for Cross Pivot (Rear Foot)
+    
+    mid_hip = (H_L + H_R) / 2.0
+    mid_shoulder = (S_L + S_R) / 2.0
     nose = joints["nose"]
 
     c = center_idx
-
+    
+    # --- 5. Feature Calculations (Existing) ---
     wrist_r_head_dist = float(np.linalg.norm(W_R[c] - nose[c]))
     wrist_r_midshoulder_dist = float(np.linalg.norm(W_R[c] - mid_shoulder[c]))
     wrist_l_head_dist = float(np.linalg.norm(W_L[c] - nose[c]))
@@ -207,7 +209,69 @@ def build_features_for_window(window: pd.DataFrame) -> Optional[dict]:
     foot_r_path_len = float(path_len(F_R))
     foot_r_displacement = float(displacement(F_R))
     foot_r_straightness = foot_r_displacement / (foot_r_path_len + EPS)
+    
+    # Directional features (already in your old live script, adding here for completeness)
+    wrist_r_delta = W_R[-1] - W_R[0]
+    wrist_r_delta_x = float(wrist_r_delta[0])
+    wrist_r_delta_y = float(wrist_r_delta[1])
+    wrist_r_delta_z = float(wrist_r_delta[2])
+    
+    wrist_vel = W_R[1:] - W_R[:-1]
+    wrist_r_vel_x_mean = float(wrist_vel[:, 0].mean())
+    wrist_r_vel_y_mean = float(wrist_vel[:, 1].mean())
+    wrist_r_vel_y_max = float(wrist_vel[:, 1].min())
+    wrist_r_vel_x_max = float(wrist_vel[:, 0].max())
+    
+    wrist_r_y_center = float(W_R[c, 1])
+    elbow_r_y_center = float(E_R[c, 1])
+    shoulder_r_y_center = float(S_R[c, 1])
+    
+    wrist_above_shoulder = float(wrist_r_y_center - shoulder_r_y_center)
+    wrist_above_elbow = float(wrist_r_y_center - elbow_r_y_center)
+    
+    wrist_r_vertical_bias = abs(wrist_r_delta_y) / (abs(wrist_r_delta_x) + EPS)
+    
+    wrist_r_x_center = float(W_R[c, 0])
+    shoulder_r_x_center = float(S_R[c, 0])
+    wrist_forward_extension = float(wrist_r_x_center - shoulder_r_x_center)
+    
+    elbow_r_delta_y = float(E_R[-1, 1] - E_R[0, 1])
+    elbow_r_range_y = float(E_R[:, 1].max() - E_R[:, 1].min())
 
+    # --- 6. NEW JAB/CROSS DISTINCTION FEATURES ---
+
+    # 1. Torso Twist Angle (Angle between Shoulder line and Hip line in X-Z plane)
+    S_vec = S_R - S_L
+    H_vec = H_R - H_L
+    S_xz = S_vec[:, [0, 2]]
+    H_xz = H_vec[:, [0, 2]]
+
+    num_twist = np.sum(S_xz * H_xz, axis=1)
+    den_twist = np.linalg.norm(S_xz, axis=1) * np.linalg.norm(H_xz, axis=1)
+    cos_twist = np.clip(num_twist / (den_twist + EPS), -1.0, 1.0)
+    torso_twist_angle = np.degrees(np.arccos(cos_twist))
+
+    torso_twist_angle_center = float(torso_twist_angle[c])
+    torso_twist_angle_range = float(torso_twist_angle.max() - torso_twist_angle.min()) # Cross uses more twist
+
+
+    # 2. Rear Foot Motion (Left foot is the rear/pivot foot)
+    foot_l_path_len = float(path_len(F_L))
+    foot_l_displacement = float(displacement(F_L))
+    foot_l_straightness = foot_l_displacement / (foot_l_path_len + EPS) # Low value suggests a pivot (Cross)
+    foot_l_range_x = float(F_L[:, 0].max() - F_L[:, 0].min()) # Forward movement of rear foot (Cross)
+
+
+    # 3. Wrist Velocity Skewness
+    wrist_r_speed_skew = float(skew(wrist_speeds)) # Jab has higher skew (fast snap and stop)
+
+
+    # 4. Wrist Maximum Forward Depth (Z is depth, relative to shoulder start)
+    shoulder_start_z = S_R[0, 2]
+    wrist_r_forward_depth = float(shoulder_start_z - W_R[:, 2].min()) # Cross should have larger depth extension
+
+
+    # --- 7. Final Feature Dictionary (Including NEW features) ---
     row = {
         "video_id": window["video_id"].iloc[0],
         "start_frame": int(window["frame"].iloc[0]),
@@ -215,6 +279,8 @@ def build_features_for_window(window: pd.DataFrame) -> Optional[dict]:
         "center_frame": int(window["frame"].iloc[c]),
         "label_action": base_action,
         "side": side,
+        
+        # Existing features (abbreviated list)
         "wrist_r_head_dist": wrist_r_head_dist,
         "wrist_r_midshoulder_dist": wrist_r_midshoulder_dist,
         "wrist_l_head_dist": wrist_l_head_dist,
@@ -251,6 +317,33 @@ def build_features_for_window(window: pd.DataFrame) -> Optional[dict]:
         "wrist_r_path_len": wrist_r_path_len,
         "wrist_r_displacement": wrist_r_displacement,
         "wrist_r_straightness": wrist_r_straightness,
+        "wrist_r_delta_x": wrist_r_delta_x,
+        "wrist_r_delta_y": wrist_r_delta_y,
+        "wrist_r_delta_z": wrist_r_delta_z,
+        "wrist_r_vel_x_mean": wrist_r_vel_x_mean,
+        "wrist_r_vel_y_mean": wrist_r_vel_y_mean,
+        "wrist_r_vel_y_max": wrist_r_vel_y_max,
+        "wrist_r_vel_x_max": wrist_r_vel_x_max,
+        "wrist_r_y_center": wrist_r_y_center,
+        "elbow_r_y_center": elbow_r_y_center,
+        "shoulder_r_y_center": shoulder_r_y_center,
+        "wrist_above_shoulder": wrist_above_shoulder,
+        "wrist_above_elbow": wrist_above_elbow,
+        "wrist_r_vertical_bias": wrist_r_vertical_bias,
+        "wrist_r_x_center": wrist_r_x_center,
+        "shoulder_r_x_center": shoulder_r_x_center,
+        "wrist_forward_extension": wrist_forward_extension,
+        "elbow_r_delta_y": elbow_r_delta_y,
+        "elbow_r_range_y": elbow_r_range_y,
+
+        # NEW JAB/CROSS FEATURES
+        "torso_twist_angle_center": torso_twist_angle_center,
+        "torso_twist_angle_range": torso_twist_angle_range,
+        "foot_l_path_len": foot_l_path_len,
+        "foot_l_straightness": foot_l_straightness,
+        "foot_l_range_x": foot_l_range_x,
+        "wrist_r_speed_skew": wrist_r_speed_skew,
+        "wrist_r_forward_depth": wrist_r_forward_depth,
     }
 
     return row
