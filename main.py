@@ -21,7 +21,7 @@ from models import POSE_HEAVY_PATH, RF_MODEL
 # =========================
 RF_MODEL_PATH = RF_MODEL  
 POSE_TASK_PATH = POSE_HEAVY_PATH   
-WINDOW_SIZE = 15          
+WINDOW_SIZE = 15      
 CAMERA_INDEX = 0               
 
 EPS = 1e-8
