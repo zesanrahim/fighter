@@ -26,6 +26,148 @@ CAMERA_INDEX = 0
 
 EPS = 1e-8
 
+# =========================
+# INTELLIGENT FEEDBACK SYSTEM
+# =========================
+def generate_feedback(pred, feats_df):
+    """
+    Analyze feature values to provide constructive real-time feedback.
+    Returns list of feedback strings.
+    """
+    feedback = []
+    pred = str(pred).upper()
+    
+    # Extract key features for analysis
+    feats = feats_df.iloc[0]
+    
+    # Universal form checks
+    elbow_angle = feats.get('elbow_r_angle_center', 180)
+    shoulder_angle = feats.get('shoulder_r_angle_center', 180)
+    hip_angle = feats.get('hip_r_angle_center', 180)
+    knee_angle = feats.get('knee_r_angle_center', 180)
+    trunk_angle = feats.get('trunk_angle_center', 180)
+    
+    wrist_speed = feats.get('wrist_r_speed_max', 0)
+    wrist_straightness = feats.get('wrist_r_straightness', 0)
+    guard_ratio = feats.get('guard_sym_ratio', 1.0)
+    
+    # Strike-specific feedback
+    if pred == "NEUTRAL":
+        feedback.append("NEUTRAL STANCE")
+        if guard_ratio > 1.5 or guard_ratio < 0.7:
+            feedback.append("! Balance your guard position")
+        else:
+            feedback.append("+ Good guard balance")
+            
+    elif "JAB" in pred or "CROSS" in pred:
+        feedback.append(f"{pred}")
+        
+        # Check extension
+        if elbow_angle > 160:
+            feedback.append("+ Full arm extension")
+        elif elbow_angle > 140:
+            feedback.append("~ Extend more for power")
+        else:
+            feedback.append("! Straighten your arm")
+        
+        # Check trajectory
+        if wrist_straightness > 0.85:
+            feedback.append("+ Straight punch path")
+        elif wrist_straightness > 0.7:
+            feedback.append("~ Keep trajectory straighter")
+        else:
+            feedback.append("! Path too curved - drive forward")
+        
+        # Check shoulder rotation (especially for cross)
+        shoulder_range = feats.get('shoulder_r_angle_range', 0)
+        if "CROSS" in pred:
+            if shoulder_range > 30:
+                feedback.append("+ Good shoulder rotation")
+            else:
+                feedback.append("~ Rotate shoulders more")
+        
+        # Speed feedback
+        if wrist_speed > 2.0:
+            feedback.append("+ Explosive speed!")
+        elif wrist_speed < 1.0:
+            feedback.append("~ Snap it faster")
+            
+    elif "UPPERCUT" in pred:
+        feedback.append(f"{pred}")
+        
+        # Check vertical rise
+        wrist_rise = feats.get('wrist_r_y_rise', 0)
+        if wrist_rise > 0.5:
+            feedback.append("+ Strong upward drive")
+        elif wrist_rise > 0.2:
+            feedback.append("~ Rise more with your fist")
+        else:
+            feedback.append("! Drive upward to the chin")
+        
+        # Check elbow stays bent
+        elbow_max = feats.get('elbow_angle_max', 180)
+        if elbow_max < 140:
+            feedback.append("+ Elbow stays compact")
+        else:
+            feedback.append("! Keep elbow bent throughout")
+        
+        # Check elbow close to body
+        elbow_close = feats.get('elbow_stays_close', 0)
+        if elbow_close > 0.5:
+            feedback.append("+ Tight to the body")
+        else:
+            feedback.append("~ Keep elbow closer in")
+            
+    elif "KICK" in pred:
+        feedback.append(f"{pred}")
+        
+        # Check leg extension
+        if knee_angle > 160:
+            feedback.append("+ Full leg extension")
+        elif knee_angle > 140:
+            feedback.append("~ Extend leg more")
+        else:
+            feedback.append("! Kick through the target")
+        
+        # Check hip rotation
+        hip_range = feats.get('hip_r_angle_range', 0)
+        if hip_range > 30:
+            feedback.append("+ Good hip rotation")
+        else:
+            feedback.append("~ Rotate hips for power")
+        
+        # Check foot speed
+        foot_speed = feats.get('foot_r_speed_max', 0)
+        if foot_speed > 1.5:
+            feedback.append("+ Explosive kick!")
+        elif foot_speed < 0.8:
+            feedback.append("~ Snap it faster")
+            
+    elif "KNEE" in pred:
+        feedback.append(f"{pred}")
+        
+        # Check knee height
+        knee_range_y = feats.get('knee_r_range_y', 0)
+        if knee_range_y > 0.8:
+            feedback.append("+ High knee drive")
+        elif knee_range_y > 0.4:
+            feedback.append("~ Drive knee higher")
+        else:
+            feedback.append("! Explode knee upward")
+        
+        # Check hip thrust
+        hip_vel = feats.get('hip_r_angvel_max', 0)
+        if hip_vel > 20:
+            feedback.append("+ Strong hip thrust")
+        else:
+            feedback.append("~ Thrust hips forward")
+    
+    # Universal posture check
+    if trunk_angle < 160 and pred != "NEUTRAL":
+        feedback.append("! Keep torso upright")
+    
+    return feedback
+
 # MediaPipe pose landmark indices (full body, 33 landmarks)
 # This just maps mediapipe landmark names to their indices for easy access
 JOINT_IDX = {
@@ -477,6 +619,9 @@ while True:
     ret, frame = cap.read()
     if not ret:
         break
+    
+    # Resize frame for larger display (1.5x scale)
+    frame = cv2.resize(frame, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_LINEAR)
 
     frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
@@ -492,17 +637,38 @@ while True:
             feats_df = build_features_from_window(list(window_lms), feature_cols)
             if feats_df is not None:
                 pred = rf_model.predict(feats_df)[0]
-                text = str(pred).upper()
-                color = (0, 255, 0) if text != "NEUTRAL" else (255, 255, 0)
-                cv2.putText(
-                    frame,
-                    text,
-                    (30, 60),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    1.8,
-                    color,
-                    3,
-                )
+                
+                # Generate intelligent feedback
+                feedback_lines = generate_feedback(pred, feats_df)
+                
+                # Render feedback with color coding
+                y_offset = 50
+                for i, line in enumerate(feedback_lines):
+                    # Color coding based on feedback type
+                    if line.startswith("+"):
+                        color = (0, 255, 0)  # Green for good
+                        size = 0.7
+                    elif line.startswith("~"):
+                        color = (0, 200, 255)  # Orange for improvement
+                        size = 0.7
+                    elif line.startswith("!"):
+                        color = (0, 100, 255)  # Red for correction
+                        size = 0.7
+                    else:
+                        # Main action label
+                        color = (0, 255, 0) if "NEUTRAL" not in line else (255, 255, 0)
+                        size = 1.5
+                    
+                    cv2.putText(
+                        frame,
+                        line,
+                        (30, y_offset),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        size,
+                        color,
+                        2 if size > 1 else 1,
+                    )
+                    y_offset += 35 if size > 1 else 28
     else:
         cv2.putText(
             frame,
