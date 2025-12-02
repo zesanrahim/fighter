@@ -81,7 +81,7 @@ def plot_feature_importance(model, feature_names, out_path, top_n=20):
 
 
 
-def run_cv(X, y, k=5, save_dir="csvs/artifacts", random_state=42, save_models=True, save_final_model=True):
+def run_cv(X, y, k=5, save_dir="csvs/artifacts", random_state=42, save_models=True):
     save_dir = Path(save_dir)
     _ensure_dir(save_dir)
     _ensure_dir(save_dir / "plots")
@@ -179,23 +179,7 @@ def run_cv(X, y, k=5, save_dir="csvs/artifacts", random_state=42, save_models=Tr
     with open(save_dir / "metrics" / "classification_report.txt", "w") as f:
         f.write(report)
 
-    if save_final_model:
-        _ensure_dir(Path("models"))
-        final_model = RandomForestClassifier(n_estimators=200, class_weight="balanced", random_state=random_state)
-        final_model.fit(X, y)
-        _ensure_dir(Path("models"))
-        final_model = RandomForestClassifier(n_estimators=200, class_weight="balanced", random_state=random_state)
-        final_model.fit(X, y)
-        final_model_path = Path("models") / "rf_mma_final.pkl"
-        try:
-            joblib.dump(final_model, final_model_path)
-        except Exception:
-            pass
-        
-        try:
-            plot_feature_importance(final_model, X.columns, save_dir / "plots" / "feature_importance.png")
-        except Exception as e:
-            print(f"Error plotting feature importance: {e}")
+
 
     out = {"per_fold": fold_metrics, "aggregate": agg, "labels": labels}
     with open(save_dir / "metrics" / "metrics.json", "w") as f:

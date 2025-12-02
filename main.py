@@ -595,7 +595,7 @@ print(f"Loading RF model from {RF_MODEL_PATH}...")
 bundle = joblib.load(RF_MODEL_PATH)
 rf_model = bundle["model"]
 feature_cols = bundle["feature_cols"]
-print("✅ Model and feature_cols loaded.")
+print("Model and feature_cols loaded.")
 
 print(f"Loading Pose Landmarker from {POSE_TASK_PATH}...")
 options = PoseLandmarkerOptions(
