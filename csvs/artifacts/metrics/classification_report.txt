@@ -1,0 +1,12 @@
+              precision    recall  f1-score   support
+
+       cross       0.97      1.00      0.99      1953
+         jab       1.00      1.00      1.00      1962
+        kick       0.99      0.98      0.99      2529
+        knee       0.99      0.98      0.99      2217
+     neutral       1.00      1.00      1.00      1214
+    uppercut       0.98      0.99      0.98      1791
+
+    accuracy                           0.99     11666
+   macro avg       0.99      0.99      0.99     11666
+weighted avg       0.99      0.99      0.99     11666

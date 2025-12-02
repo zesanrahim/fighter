@@ -1,0 +1,7 @@
+,cross,jab,kick,knee,neutral,uppercut
+cross,390,0,0,0,0,1
+jab,0,392,0,0,0,0
+kick,3,0,496,3,2,2
+knee,3,0,3,435,0,2
+neutral,0,0,0,0,242,0
+uppercut,3,2,1,0,0,353
