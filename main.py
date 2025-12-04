@@ -595,7 +595,7 @@ print(f"Loading RF model from {RF_MODEL_PATH}...")
 bundle = joblib.load(RF_MODEL_PATH)
 rf_model = bundle["model"]
 feature_cols = bundle["feature_cols"]
-print("✅ Model and feature_cols loaded.")
+print("Model and feature_cols loaded.")
 
 print(f"Loading Pose Landmarker from {POSE_TASK_PATH}...")
 options = PoseLandmarkerOptions(
@@ -610,80 +610,84 @@ print("✅ Pose landmarker ready.")
 # =========================
 # LIVE WEBCAM LOOP
 # =========================
-cap = cv2.VideoCapture(CAMERA_INDEX)
-window_lms = deque(maxlen=WINDOW_SIZE)
+def main():
+    cap = cv2.VideoCapture(CAMERA_INDEX)
+    window_lms = deque(maxlen=WINDOW_SIZE)
 
-print("🎥 Starting live MMA action detection... (press 'q' to quit)")
+    print("🎥 Starting live MMA action detection... (press 'q' to quit)")
 
-while True:
-    ret, frame = cap.read()
-    if not ret:
-        break
-    
-    # Resize frame for larger display (1.5x scale)
-    frame = cv2.resize(frame, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_LINEAR)
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        
+        # Resize frame for larger display (1.5x scale)
+        frame = cv2.resize(frame, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_LINEAR)
 
-    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
-    # MediaPipe VIDEO mode detection
-    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
-    result = landmarker.detect_for_video(mp_image, timestamp_ms())
+        # MediaPipe VIDEO mode detection
+        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
+        result = landmarker.detect_for_video(mp_image, timestamp_ms())
 
-    if result.pose_landmarks:
-        # Use first detected person
-        window_lms.append(result.pose_landmarks[0])
+        if result.pose_landmarks:
+            # Use first detected person
+            window_lms.append(result.pose_landmarks[0])
 
-        if len(window_lms) == WINDOW_SIZE:
-            feats_df = build_features_from_window(list(window_lms), feature_cols)
-            if feats_df is not None:
-                pred = rf_model.predict(feats_df)[0]
-                
-                # Generate intelligent feedback
-                feedback_lines = generate_feedback(pred, feats_df)
-                
-                # Render feedback with color coding
-                y_offset = 50
-                for i, line in enumerate(feedback_lines):
-                    # Color coding based on feedback type
-                    if line.startswith("+"):
-                        color = (0, 255, 0)  # Green for good
-                        size = 0.7
-                    elif line.startswith("~"):
-                        color = (0, 200, 255)  # Orange for improvement
-                        size = 0.7
-                    elif line.startswith("!"):
-                        color = (0, 100, 255)  # Red for correction
-                        size = 0.7
-                    else:
-                        # Main action label
-                        color = (0, 255, 0) if "NEUTRAL" not in line else (255, 255, 0)
-                        size = 1.5
+            if len(window_lms) == WINDOW_SIZE:
+                feats_df = build_features_from_window(list(window_lms), feature_cols)
+                if feats_df is not None:
+                    pred = rf_model.predict(feats_df)[0]
                     
-                    cv2.putText(
-                        frame,
-                        line,
-                        (30, y_offset),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        size,
-                        color,
-                        2 if size > 1 else 1,
-                    )
-                    y_offset += 35 if size > 1 else 28
-    else:
-        cv2.putText(
-            frame,
-            "No pose detected",
-            (30, 60),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            1.2,
-            (0, 0, 255),
-            3,
-        )
+                    # Generate intelligent feedback
+                    feedback_lines = generate_feedback(pred, feats_df)
+                    
+                    # Render feedback with color coding
+                    y_offset = 50
+                    for i, line in enumerate(feedback_lines):
+                        # Color coding based on feedback type
+                        if line.startswith("+"):
+                            color = (0, 255, 0)  # Green for good
+                            size = 0.7
+                        elif line.startswith("~"):
+                            color = (0, 200, 255)  # Orange for improvement
+                            size = 0.7
+                        elif line.startswith("!"):
+                            color = (0, 100, 255)  # Red for correction
+                            size = 0.7
+                        else:
+                            # Main action label
+                            color = (0, 255, 0) if "NEUTRAL" not in line else (255, 255, 0)
+                            size = 1.5
+                        
+                        cv2.putText(
+                            frame,
+                            line,
+                            (30, y_offset),
+                            cv2.FONT_HERSHEY_SIMPLEX,
+                            size,
+                            color,
+                            2 if size > 1 else 1,
+                        )
+                        y_offset += 35 if size > 1 else 28
+        else:
+            cv2.putText(
+                frame,
+                "No pose detected",
+                (30, 60),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1.2,
+                (0, 0, 255),
+                3,
+            )
 
-    cv2.imshow("RF MMA Live", frame)
-    if cv2.waitKey(1) & 0xFF == ord("q"):
-        break
+        cv2.imshow("RF MMA Live", frame)
+        if cv2.waitKey(1) & 0xFF == ord("q"):
+            break
 
-cap.release()
-cv2.destroyAllWindows()
-print("👋 Bye.")
+    cap.release()
+    cv2.destroyAllWindows()
+    print("👋 Bye.")
+
+if __name__ == "__main__":
+    main()
