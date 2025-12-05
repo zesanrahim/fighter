@@ -274,16 +274,21 @@
 
         #live-logs {
             position: absolute;
-            bottom: 80px;
-            left: 20px;
-            width: 300px;
-            max-height: 200px;
+            top: 180px;
+            /* Position below the main feedback text */
+            left: 40px;
+            width: 350px;
+            max-height: 400px;
             overflow-y: hidden;
             display: flex;
             flex-direction: column-reverse;
+            /* Keep new items at bottom? Or top? usually logs scroll up. */
+            /* If column-reverse, items are added to bottom. If we want top-down, use column. */
+            /* The JS appends child. If flex-direction is column-reverse, the last appended child (newest) is at the bottom? No, reverse means visual order is reversed. */
+            /* Let's keep column-reverse if that's how it was working, but just move the container. */
             pointer-events: none;
-            mask-image: linear-gradient(to bottom, transparent, black 20%);
-            -webkit-mask-image: linear-gradient(to bottom, transparent, black 20%);
+            /* mask-image: linear-gradient(to bottom, transparent, black 20%); */
+            /* Remove mask or adjust it */
         }
 
         .live-log-entry {
@@ -357,7 +362,7 @@
     <h1>Hybrid MMA Coach</h1>
     <div class="container">
         <video id="input_video"></video>
-        <canvas id="output_canvas"></canvas>
+        <canvas id="output_canvas" width="1280" height="720"></canvas>
         <div id="ui-layer">
             <div class="status-indicator">
                 <div class="recording-dot" id="rec-dot"></div>
@@ -404,6 +409,16 @@
         const replayVideo = document.getElementById('replay-video');
         const liveLogs = document.getElementById('live-logs');
 
+        // Session State
+        const sessionId = Math.random().toString(36).substring(7);
+        let isRecording = false;
+        let sessionLogs = [];
+        let sessionStartTime = 0;
+        let currentFeedbackLines = [];
+
+        // MediaRecorder State
+        let mediaRecorder;
+        let recordedChunks = [];
 
         function onResults(results) {
             canvasCtx.save();
@@ -422,21 +437,49 @@
             canvasCtx.setTransform(1, 0, 0, 1, 0, 0);
 
             if (currentFeedbackLines.length > 0) {
-                canvasCtx.font = "bold 30px Arial";
                 canvasCtx.shadowColor = "black";
                 canvasCtx.shadowBlur = 4;
                 canvasCtx.shadowOffsetX = 2;
                 canvasCtx.shadowOffsetY = 2;
+                canvasCtx.textAlign = "left";
+                console.log("Drawing feedback at top left (v2)");
 
-                let yOffset = 60;
-                currentFeedbackLines.forEach(line => {
-                    if (line.startsWith('+')) canvasCtx.fillStyle = '#00FF00';
-                    else if (line.startsWith('~')) canvasCtx.fillStyle = '#00CCFF';
-                    else if (line.startsWith('!')) canvasCtx.fillStyle = '#FF4444';
-                    else canvasCtx.fillStyle = '#FFFF00';
+                // Use fallback width if canvas width is 0 or default 300
+                const cWidth = canvasElement.width > 300 ? canvasElement.width : 1280;
+                let yOffset = 60; // Force higher up
 
-                    canvasCtx.fillText(line, 30, yOffset);
-                    yOffset += 50;
+                // Filter out empty lines just in case
+                const validLines = currentFeedbackLines.filter(l => l && l.trim().length > 0);
+
+                validLines.forEach(line => {
+                    let fontSize = 24;
+                    let color = '#FFFF00';
+                    let fontWeight = '600';
+
+                    if (line.startsWith('+')) {
+                        color = '#00FF00'; // Green
+                        fontSize = 24;
+                    } else if (line.startsWith('~')) {
+                        color = '#FFC800'; // Orange
+                        fontSize = 24;
+                    } else if (line.startsWith('!')) {
+                        color = '#FF4444'; // Red
+                        fontSize = 24;
+                    } else {
+                        // Main action label
+                        fontSize = 40; // Slightly smaller than 48
+                        fontWeight = 'bold';
+                        if (line.includes("NEUTRAL")) {
+                            color = '#FFFF00'; // Yellow
+                        } else {
+                            color = '#00FF00'; // Green
+                        }
+                    }
+
+                    canvasCtx.font = `${fontWeight} ${fontSize}px "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
+                    canvasCtx.fillStyle = color;
+                    canvasCtx.fillText(line, 40, yOffset); // 40px padding from left
+                    yOffset += (fontSize + 12);
                 });
             }
         }
@@ -508,6 +551,9 @@
                     fullEntry: entry
                 });
 
+                const div = document.createElement('div');
+                div.className = 'live-log-entry';
+                div.innerText = entry;
                 liveLogs.appendChild(div);
 
                 statusText.innerText = `Recording Session... (${sessionLogs.length} logs)`;
