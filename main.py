@@ -16,21 +16,21 @@ from mediapipe.tasks.python.vision import PoseLandmarkerOptions
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from models import POSE_HEAVY_PATH, RF_MODEL
 
-# =========================
 # CONFIG
-# =========================
-RF_MODEL_PATH = RF_MODEL  
-POSE_TASK_PATH = POSE_HEAVY_PATH   
-WINDOW_SIZE = 15          
-CAMERA_INDEX = 0               
+RF_MODEL_PATH = RF_MODEL ## path to trained Random Forest model
+POSE_TASK_PATH = POSE_HEAVY_PATH ## path to MediaPipe pose landmarker model
+WINDOW_SIZE = 15 ## number of frames in sliding window          
+CAMERA_INDEX = 0 ## default camera index               
 
-EPS = 1e-8
+EPS = 1e-8 ## small constant to avoid division by zero
 
-# =========================
-# INTELLIGENT FEEDBACK SYSTEM
-# =========================
+# FEEDBACK SYSTEM
 def generate_feedback(pred, feats_df):
     """
+    params:
+    pred: predicted class label (string)
+    feats_df: DataFrame containing extracted features for the current window
+
     Analyze feature values to provide constructive real-time feedback.
     Returns list of feedback strings.
     """
@@ -201,9 +201,7 @@ def timestamp_ms():
     return _last_ts
 
 
-# =========================
 # GEOMETRY HELPERS
-# =========================
 def angle(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
     """
     Angle at b formed by a-b-c for each frame.
@@ -245,7 +243,8 @@ def build_features_from_window(window_lms, feature_cols):
     if T != WINDOW_SIZE:
         return None
 
-    # --- 1. Build joint trajectories (T×3 arrays) ---
+    # 1. Build joint trajectories (T×3 arrays)
+    # Convert raw landmarks into organized arrays - each joint gets 15 frames of (x,y,z) positions
     joints = {}
     for name, idx in JOINT_IDX.items():
         arr = np.array(
@@ -254,56 +253,55 @@ def build_features_from_window(window_lms, feature_cols):
         )
         joints[name] = arr
 
-    # --- 2. Center at mid-hip, scale by torso length (mid-shoulder to mid-hip) ---
+    # 2. Center at mid-hip, scale by torso length (mid-shoulder to mid-hip)
+    # Find the center point between both hips and both shoulders
     mid_hip = (joints["left_hip"] + joints["right_hip"]) / 2.0
     mid_shoulder = (joints["left_shoulder"] + joints["right_shoulder"]) / 2.0
 
-    # center all joints
+    # Move everything so the hips are at (0,0,0) - makes position in frame not matter
     for k in joints:
         joints[k] = joints[k] - mid_hip
 
-    # ALignment step
-    # Rotate the pose so the line connecting the hips is parallel to the X-axis.
-    # This makes the features invariant to the user's rotation relative to the camera.
+    # Alignment step - rotate person to always face forward
+    # This way a jab looks the same whether you're standing at an angle or straight on
     
-    # Vector from left hip to right hip
-    hip_diff = joints["right_hip"] - joints["left_hip"] # Shape: (T, 3)
+    # Get the line between the two hips
+    hip_diff = joints["right_hip"] - joints["left_hip"]
     
-    # Calculate angle in X-Z plane to rotate hip_diff to align with X-axis
-    # We want to rotate by -theta, where theta is the angle of hip_diff
+    # Figure out how much we need to rotate to make the hips horizontal
     theta = np.arctan2(hip_diff[:, 2], hip_diff[:, 0])
     c_rot = np.cos(-theta)
     s_rot = np.sin(-theta)
     
-    # Apply rotation to all joints around Y-axis
+    # Rotate all body parts by that amount (spinning around the vertical Y-axis)
     for k in joints:
         x = joints[k][:, 0].copy()
         z = joints[k][:, 2].copy()
         joints[k][:, 0] = x * c_rot - z * s_rot
         joints[k][:, 2] = x * s_rot + z * c_rot
-    # -------------------------------
 
+    # Scale everything by torso length so tall/short people have same measurements
     torso_vec = mid_shoulder - mid_hip
     torso_len = np.linalg.norm(torso_vec, axis=1, keepdims=True)
-    torso_len[torso_len < EPS] = 1.0
+    torso_len[torso_len < EPS] = 1.0  # avoid dividing by zero
 
     for k in joints:
         joints[k] = joints[k] / torso_len
 
-    # recompute midpoints & nose after normalization
+    # Update the midpoints after all that rotation and scaling
     mid_hip = (joints["left_hip"] + joints["right_hip"]) / 2.0
     mid_shoulder = (joints["left_shoulder"] + joints["right_shoulder"]) / 2.0
     nose = joints["nose"]
 
-
-    #make right side always the striker side
+    # Make right side always the striker side (handles lefties vs righties)
+    # Look at the middle frame to decide
     c = WINDOW_SIZE // 2
     if joints["right_shoulder"][c, 0] < joints["left_shoulder"][c, 0]:
-        # flip X
+        # Mirror everything horizontally
         for k in joints:
             joints[k][:, 0] *= -1.0
 
-        # swap left/right joints so "right_*" is always the striker side
+        # Swap left and right body parts so right side is always the punching side
         swap_pairs = [
             ("left_shoulder", "right_shoulder"),
             ("left_elbow", "right_elbow"),
@@ -318,9 +316,9 @@ def build_features_from_window(window_lms, feature_cols):
             joints[a] = joints[b]
             joints[b] = tmp
 
-    # aliases
-    W_R = joints["right_wrist"]
-    W_L = joints["left_wrist"]
+    # Shorthand variable names so we don't have to type joints["right_wrist"] a million times
+    W_R = joints["right_wrist"]  # right wrist
+    W_L = joints["left_wrist"]   # left wrist
     E_R = joints["right_elbow"]
     S_R = joints["right_shoulder"]
     H_R = joints["right_hip"]
@@ -334,44 +332,50 @@ def build_features_from_window(window_lms, feature_cols):
     mid_shoulder = (S_L + S_R) / 2.0
     nose = joints["nose"]
 
-    # --- 4. Static features at center frame ---
+    # 4. Static features at center frame
+    # Check where wrists are relative to head/shoulders in the middle frame
     wrist_r_head_dist = float(np.linalg.norm(W_R[c] - nose[c]))
     wrist_r_midshoulder_dist = float(np.linalg.norm(W_R[c] - mid_shoulder[c]))
     wrist_l_head_dist = float(np.linalg.norm(W_L[c] - nose[c]))
-    guard_sym_ratio = wrist_l_head_dist / (wrist_r_head_dist + EPS)
+    guard_sym_ratio = wrist_l_head_dist / (wrist_r_head_dist + EPS)  # are both hands equally guarding?
 
-    elbow_angles = angle(S_R, E_R, W_R)
-    shoulder_angles = angle(H_R, S_R, W_R)
-    hip_angles = angle(mid_shoulder, H_R, K_R)
-    knee_angles = angle(H_R, K_R, A_R)
-    trunk_angles = angle(mid_hip, mid_shoulder, nose)
+    # Calculate joint angles for all 15 frames (how bent is each joint?)
+    elbow_angles = angle(S_R, E_R, W_R)       # shoulder-elbow-wrist angle
+    shoulder_angles = angle(H_R, S_R, W_R)    # hip-shoulder-wrist angle
+    hip_angles = angle(mid_shoulder, H_R, K_R)  # torso-hip-knee angle
+    knee_angles = angle(H_R, K_R, A_R)        # hip-knee-ankle angle
+    trunk_angles = angle(mid_hip, mid_shoulder, nose)  # how upright is torso?
 
+    # Save just the middle frame's angles
     elbow_r_angle_center = float(elbow_angles[c])
     shoulder_r_angle_center = float(shoulder_angles[c])
     hip_r_angle_center = float(hip_angles[c])
     knee_r_angle_center = float(knee_angles[c])
     trunk_angle_center = float(trunk_angles[c])
 
-    # --- 5. Wrist motion ---
+    # 5. Wrist motion
+    # How fast and how far does the wrist move?
     wrist_speeds = speeds(W_R)
     wrist_r_speed_mean = float(wrist_speeds.mean())
     wrist_r_speed_max = float(wrist_speeds.max())
-    wrist_r_range_x = float(W_R[:, 0].max() - W_R[:, 0].min())
-    wrist_r_range_y = float(W_R[:, 1].max() - W_R[:, 1].min())
+    wrist_r_range_x = float(W_R[:, 0].max() - W_R[:, 0].min())  # forward/backward distance
+    wrist_r_range_y = float(W_R[:, 1].max() - W_R[:, 1].min())  # up/down distance
 
-    # --- 6. Elbow & shoulder angular motion ---
+    # 6. Elbow & shoulder angular motion
+    # How fast are the joints rotating? (angular velocity)
     elbow_ang_vel = np.abs(np.diff(elbow_angles))
     shoulder_ang_vel = np.abs(np.diff(shoulder_angles))
 
     elbow_r_angvel_mean = float(elbow_ang_vel.mean())
     elbow_r_angvel_max = float(elbow_ang_vel.max())
-    elbow_r_angle_range = float(elbow_angles.max() - elbow_angles.min())
+    elbow_r_angle_range = float(elbow_angles.max() - elbow_angles.min())  # how much does it bend/straighten
 
     shoulder_r_angvel_mean = float(shoulder_ang_vel.mean())
     shoulder_r_angvel_max = float(shoulder_ang_vel.max())
     shoulder_r_angle_range = float(shoulder_angles.max() - shoulder_angles.min())
 
-    # --- 7. Hip & knee angular motion ---
+    # 7. Hip & knee angular motion
+    # Same thing but for legs (important for kicks and knees)
     hip_ang_vel = np.abs(np.diff(hip_angles))
     knee_ang_vel = np.abs(np.diff(knee_angles))
 
@@ -383,7 +387,8 @@ def build_features_from_window(window_lms, feature_cols):
     knee_r_angvel_max = float(knee_ang_vel.max())
     knee_r_angle_range = float(knee_angles.max() - knee_angles.min())
 
-    # --- 8. Leg position & motion ---
+    # 8. Leg position & motion
+    # How high does the knee/foot go? How fast does the foot move?
     knee_r_range_y = float(K_R[:, 1].max() - K_R[:, 1].min())
     foot_r_range_y = float(F_R[:, 1].max() - F_R[:, 1].min())
     foot_r_range_x = float(F_R[:, 0].max() - F_R[:, 0].min())
@@ -392,109 +397,110 @@ def build_features_from_window(window_lms, feature_cols):
     foot_r_speed_mean = float(foot_speeds.mean())
     foot_r_speed_max = float(foot_speeds.max())
 
-    # --- 9. Trajectory shape ---
-    wrist_r_path_len = float(path_len(W_R))
-    wrist_r_displacement = float(displacement(W_R))
-    wrist_r_straightness = wrist_r_displacement / (wrist_r_path_len + EPS)
+    # 9. Trajectory shape
+    # Is the punch/kick path straight or curved?
+    wrist_r_path_len = float(path_len(W_R))  # total distance traveled (curved path)
+    wrist_r_displacement = float(displacement(W_R))  # straight line start to end
+    wrist_r_straightness = wrist_r_displacement / (wrist_r_path_len + EPS)  # closer to 1.0 = straighter
 
     foot_r_path_len = float(path_len(F_R))
     foot_r_displacement = float(displacement(F_R))
     foot_r_straightness = foot_r_displacement / (foot_r_path_len + EPS)
 
-    # --- 10. DIRECTIONAL FEATURES (crucial for punch type distinction) ---
-    # Wrist trajectory direction (start to end)
-    wrist_r_delta = W_R[-1] - W_R[0]
+    # 10. DIRECTIONAL FEATURES (crucial for punch type distinction)
+    # Which direction did the wrist move? This helps tell jabs from uppercuts from hooks
+    wrist_r_delta = W_R[-1] - W_R[0]  # change from first frame to last frame
     wrist_r_delta_x = float(wrist_r_delta[0])  # forward/back (positive = forward)
     wrist_r_delta_y = float(wrist_r_delta[1])  # up/down (negative = up in image coords)
     wrist_r_delta_z = float(wrist_r_delta[2])  # depth
     
-    # Wrist velocity components (directional speeds)
-    wrist_vel = W_R[1:] - W_R[:-1]
-    wrist_r_vel_x_mean = float(wrist_vel[:, 0].mean())
-    wrist_r_vel_y_mean = float(wrist_vel[:, 1].mean())
-    wrist_r_vel_y_max = float(wrist_vel[:, 1].min())  # min is max upward (negative Y)
-    wrist_r_vel_x_max = float(wrist_vel[:, 0].max())  # max forward velocity
+    # How fast is it moving in each direction?
+    wrist_vel = W_R[1:] - W_R[:-1]  # frame-to-frame velocity
+    wrist_r_vel_x_mean = float(wrist_vel[:, 0].mean())  # average forward speed
+    wrist_r_vel_y_mean = float(wrist_vel[:, 1].mean())  # average vertical speed
+    wrist_r_vel_y_max = float(wrist_vel[:, 1].min())  # max upward speed (min because negative Y = up)
+    wrist_r_vel_x_max = float(wrist_vel[:, 0].max())  # max forward speed
     
-    # Height features (Y-axis position relative to body parts)
+    # Where is the wrist relative to other body parts at the middle frame?
     wrist_r_y_center = float(W_R[c, 1])
     elbow_r_y_center = float(E_R[c, 1])
     shoulder_r_y_center = float(S_R[c, 1])
     
-    # Wrist relative to shoulder/elbow at center (uppercut: wrist near/above shoulder)
+    # Is wrist above/below shoulder or elbow? (uppercuts have wrist near shoulder)
     wrist_above_shoulder = float(wrist_r_y_center - shoulder_r_y_center)  # negative = above
     wrist_above_elbow = float(wrist_r_y_center - elbow_r_y_center)
     
-    # Vertical vs horizontal motion ratio
+    # Did it move more vertically or horizontally? (uppercuts = more vertical, jabs = more horizontal)
     wrist_r_vertical_bias = abs(wrist_r_delta_y) / (abs(wrist_r_delta_x) + EPS)
     
-    # Forward extension at center (jab/cross extend forward more than uppercut)
+    # How far forward is the wrist from the shoulder?
     wrist_r_x_center = float(W_R[c, 0])
     shoulder_r_x_center = float(S_R[c, 0])
-    wrist_forward_extension = float(wrist_r_x_center - shoulder_r_x_center)
+    wrist_forward_extension = float(wrist_r_x_center - shoulder_r_x_center)  # jabs/crosses extend more
     
-    # Elbow height trajectory (uppercuts: elbow rises, jabs: elbow stays level)
+    # Does the elbow move up/down? (uppercuts: elbow rises, jabs: stays level)
     elbow_r_delta_y = float(E_R[-1, 1] - E_R[0, 1])
     elbow_r_range_y = float(E_R[:, 1].max() - E_R[:, 1].min())
     
-    # Wrist Z position (depth) - crosses have more depth change
+    # Depth changes (crosses involve more body rotation so more depth movement)
     wrist_r_z_center = float(W_R[c, 2])
     wrist_r_range_z = float(W_R[:, 2].max() - W_R[:, 2].min())
     
-    # Elbow angle at start vs end (uppercuts start more bent)
+    # Does the elbow bend or straighten during the motion?
     elbow_r_angle_start = float(elbow_angles[0])
     elbow_r_angle_end = float(elbow_angles[-1])
-    elbow_r_angle_change = float(elbow_r_angle_end - elbow_r_angle_start)
+    elbow_r_angle_change = float(elbow_r_angle_end - elbow_r_angle_start)  # positive = straightening
     
-    # Shoulder rotation (crosses involve more shoulder rotation)
+    # How much does the shoulder rotate?
     shoulder_r_angle_start = float(shoulder_angles[0])
     shoulder_r_angle_end = float(shoulder_angles[-1])
-    shoulder_r_angle_change = float(shoulder_r_angle_end - shoulder_r_angle_start)
+    shoulder_r_angle_change = float(shoulder_r_angle_end - shoulder_r_angle_start)  # crosses rotate more
     
-    # =================================================================
     # UPPERCUT-SPECIFIC FEATURES
-    # =================================================================
+    # These help distinguish uppercuts from other punches
     
-    # Wrist Y position at start vs end (uppercuts: wrist rises significantly)
+    # Does the wrist rise upward significantly?
     wrist_r_y_start = float(W_R[0, 1])
     wrist_r_y_end = float(W_R[-1, 1])
     wrist_r_y_rise = float(wrist_r_y_start - wrist_r_y_end)  # positive = upward motion
     
-    # Elbow Y at start (uppercuts start with low elbow)
+    # Does the elbow also rise?
     elbow_r_y_start = float(E_R[0, 1])
     elbow_r_y_end = float(E_R[-1, 1])
     elbow_r_y_rise = float(elbow_r_y_start - elbow_r_y_end)  # positive = elbow rises
     
-    # Wrist starts below elbow (key uppercut signature)
+    # Is wrist below elbow at the start? (classic uppercut starting position)
     wrist_below_elbow_start = float(W_R[0, 1] - E_R[0, 1])  # positive = wrist below elbow
     wrist_below_elbow_end = float(W_R[-1, 1] - E_R[-1, 1])
     
-    # Elbow stays bent throughout (uppercut keeps ~90 degree bend)
+    # Does the elbow stay bent the whole time? (uppercuts keep ~90 degree bend, jabs straighten)
     elbow_angle_min = float(elbow_angles.min())
     elbow_angle_max = float(elbow_angles.max())
-    elbow_stays_bent = float(elbow_angle_max < 140)  # 1 if elbow never fully extends
+    elbow_stays_bent = float(elbow_angle_max < 140)  # 1.0 if never straightens, 0.0 if it does
     
-    # Wrist-to-chin trajectory (uppercuts target chin area)
+    # Is the wrist getting closer to the chin?
     wrist_to_chin_start = float(np.linalg.norm(W_R[0] - nose[0]))
     wrist_to_chin_end = float(np.linalg.norm(W_R[-1] - nose[-1]))
     wrist_approaches_chin = float(wrist_to_chin_start - wrist_to_chin_end)  # positive = getting closer
     
-    # Upward velocity in second half (uppercut accelerates upward)
+    # Does it speed up as it goes? (good uppercuts accelerate upward)
     half_idx = WINDOW_SIZE // 2
     wrist_vel_y_first_half = float(wrist_vel[:half_idx, 1].mean()) if half_idx > 0 else 0.0
     wrist_vel_y_second_half = float(wrist_vel[half_idx:, 1].mean()) if half_idx < len(wrist_vel) else 0.0
     upward_acceleration = float(wrist_vel_y_first_half - wrist_vel_y_second_half)  # positive = accelerating up
     
-    # Compact arm position (elbow close to body) - uppercuts keep elbow in
+    # Is the elbow kept close to the body? (uppercuts are tight, hooks are wide)
     elbow_to_hip_dist_start = float(np.linalg.norm(E_R[0] - H_R[0]))
     elbow_to_hip_dist_center = float(np.linalg.norm(E_R[c] - H_R[c]))
-    elbow_stays_close = float(elbow_to_hip_dist_center < 1.0)  # normalized distance
+    elbow_stays_close = float(elbow_to_hip_dist_center < 1.0)  # 1.0 = close, 0.0 = far
     
-    # Vertical dominance ratio (how much more vertical than horizontal)
+    # Overall, how much vertical vs horizontal motion?
     total_y_movement = float(np.abs(wrist_vel[:, 1]).sum())
     total_x_movement = float(np.abs(wrist_vel[:, 0]).sum())
-    vertical_dominance = total_y_movement / (total_x_movement + EPS)
+    vertical_dominance = total_y_movement / (total_x_movement + EPS)  # higher = more vertical
 
-    # --- 11. Collect features in a dict ---
+    # --- 11. Collect all calculated features into a dictionary ---
+    # This dict gets turned into a single row that the ML model can read
     feats = {
         "wrist_r_head_dist": wrist_r_head_dist,
         "wrist_r_midshoulder_dist": wrist_r_midshoulder_dist,
@@ -588,9 +594,7 @@ def build_features_from_window(window_lms, feature_cols):
     return row
 
 
-# =========================
 # LOAD MODEL & MEDIAPIPE
-# =========================
 print(f"Loading RF model from {RF_MODEL_PATH}...")
 bundle = joblib.load(RF_MODEL_PATH)
 rf_model = bundle["model"]
@@ -607,9 +611,7 @@ landmarker = vision.PoseLandmarker.create_from_options(options)
 print("✅ Pose landmarker ready.")
 
 
-# =========================
 # LIVE WEBCAM LOOP
-# =========================
 def main():
     cap = cv2.VideoCapture(CAMERA_INDEX)
     window_lms = deque(maxlen=WINDOW_SIZE)
