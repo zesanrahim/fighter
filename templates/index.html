@@ -217,7 +217,7 @@
             border-radius: 8px;
             border: 1px solid #333;
             flex: 1;
-            /* Take remaining height */
+            
             overflow-y: auto;
             padding: 10px;
         }
@@ -253,7 +253,7 @@
             font-size: 11px;
         }
 
-        /* Scrollbar styling */
+        
         ::-webkit-scrollbar {
             width: 8px;
         }
@@ -275,20 +275,20 @@
         #live-logs {
             position: absolute;
             top: 180px;
-            /* Position below the main feedback text */
+            
             left: 40px;
             width: 350px;
             max-height: 400px;
             overflow-y: hidden;
             display: flex;
             flex-direction: column-reverse;
-            /* Keep new items at bottom? Or top? usually logs scroll up. */
-            /* If column-reverse, items are added to bottom. If we want top-down, use column. */
-            /* The JS appends child. If flex-direction is column-reverse, the last appended child (newest) is at the bottom? No, reverse means visual order is reversed. */
-            /* Let's keep column-reverse if that's how it was working, but just move the container. */
+            
+            
+            
+            
             pointer-events: none;
-            /* mask-image: linear-gradient(to bottom, transparent, black 20%); */
-            /* Remove mask or adjust it */
+            
+            
         }
 
         .live-log-entry {
@@ -409,14 +409,14 @@
         const replayVideo = document.getElementById('replay-video');
         const liveLogs = document.getElementById('live-logs');
 
-        // Session State
+        
         const sessionId = Math.random().toString(36).substring(7);
         let isRecording = false;
         let sessionLogs = [];
         let sessionStartTime = 0;
         let currentFeedbackLines = [];
 
-        // MediaRecorder State
+        
         let mediaRecorder;
         let recordedChunks = [];
 
@@ -444,11 +444,11 @@
                 canvasCtx.textAlign = "left";
                 console.log("Drawing feedback at top left (v2)");
 
-                // Use fallback width if canvas width is 0 or default 300
+                
                 const cWidth = canvasElement.width > 300 ? canvasElement.width : 1280;
-                let yOffset = 60; // Force higher up
+                let yOffset = 60; 
 
-                // Filter out empty lines just in case
+                
                 const validLines = currentFeedbackLines.filter(l => l && l.trim().length > 0);
 
                 validLines.forEach(line => {
@@ -457,28 +457,28 @@
                     let fontWeight = '600';
 
                     if (line.startsWith('+')) {
-                        color = '#00FF00'; // Green
+                        color = '#00FF00'; 
                         fontSize = 24;
                     } else if (line.startsWith('~')) {
-                        color = '#FFC800'; // Orange
+                        color = '#FFC800'; 
                         fontSize = 24;
                     } else if (line.startsWith('!')) {
-                        color = '#FF4444'; // Red
+                        color = '#FF4444'; 
                         fontSize = 24;
                     } else {
-                        // Main action label
-                        fontSize = 40; // Slightly smaller than 48
+                        
+                        fontSize = 40; 
                         fontWeight = 'bold';
                         if (line.includes("NEUTRAL")) {
-                            color = '#FFFF00'; // Yellow
+                            color = '#FFFF00'; 
                         } else {
-                            color = '#00FF00'; // Green
+                            color = '#00FF00'; 
                         }
                     }
 
                     canvasCtx.font = `${fontWeight} ${fontSize}px "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
                     canvasCtx.fillStyle = color;
-                    canvasCtx.fillText(line, 40, yOffset); // 40px padding from left
+                    canvasCtx.fillText(line, 40, yOffset); 
                     yOffset += (fontSize + 12);
                 });
             }
@@ -769,12 +769,12 @@
                 }
             }
 
-            // Highlight active log
+            
             const entries = logsContent.getElementsByClassName('log-entry');
             for (let i = 0; i < entries.length; i++) {
                 if (i === activeIndex) {
                     entries[i].classList.add('active');
-                    // Scroll into view
+                    
                     entries[i].scrollIntoView({ behavior: 'smooth', block: 'center' });
                 } else {
                     entries[i].classList.remove('active');
@@ -786,12 +786,12 @@
             modalBackdrop.style.opacity = '0';
             logsModal.classList.remove('show');
 
-            // Wait for transition
+            
             setTimeout(() => {
                 modalBackdrop.style.display = 'none';
                 logsModal.style.display = 'none';
-                replayVideo.pause(); // Stop video when closing
-                replayVideo.src = ""; // Clear source to free memory
+                replayVideo.pause(); 
+                replayVideo.src = ""; 
             }, 300);
         }
 
